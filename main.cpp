@@ -1,6 +1,6 @@
 // CrashPlus v0.1 - plugin AML untuk GTA SA Android
-// Memperkuat damage panel kendaraan: CDamageManager::ApplyDamage(intensity) dikalikan
-// pengali yang naik seiring kecepatan kendaraan.
+// Tahap awal: memperkuat damage bawaan khusus Cheetah.
+// Ini belum mengubah vertex mesh dan bukan simulasi Bullet Physics.
 // Pengaturan bisa diubah tanpa build ulang lewat file crashplus_cfg.txt:
 //   base=1.5 speed=1.0 max=6.0 log=1
 //   pengali = base + speed * (kecepatan_kmh / 50), dibatasi max
@@ -22,7 +22,9 @@ MYMODCFG(net.user.crashplus, CrashPlus, 0.1, Kamu)
 
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_log.txt"
 #define CFG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_cfg.txt"
-#define OFF_VEH_MOVESPEED  0x44   // CPhysical::m_vecMoveSpeed - VERIFIKASI
+#define OFF_ENTITY_MODEL   0x22
+#define OFF_VEH_MOVESPEED  0x44
+#define MODEL_CHEETAH      415
 #define MAX_LOG            250
 
 static void* hGTASA = nullptr;
@@ -47,8 +49,10 @@ static void Log(const char* fmt, ...)
 
 static bool Readable(uintptr_t p)
 {
-    unsigned char v;
-    return mincore((void*)(p & ~(uintptr_t)4095), 4096, &v) == 0;
+    if (!p) return false;
+    unsigned char v = 0;
+    const uintptr_t page = p & ~(uintptr_t)4095;
+    return mincore((void*)page, 4096, &v) == 0;
 }
 
 static bool Field(const char* line, const char* key, char* out, size_t n)
@@ -79,6 +83,17 @@ static void ReloadCfg()
     if (Field(line, "speed=", b, sizeof(b))) cfgSpeed = (float)atof(b);
     if (Field(line, "max=",   b, sizeof(b))) cfgMax   = (float)atof(b);
     if (Field(line, "log=",   b, sizeof(b))) cfgLog   = atoi(b);
+
+    if (!isfinite(cfgBase)) cfgBase = 1.5f;
+    if (!isfinite(cfgSpeed)) cfgSpeed = 1.0f;
+    if (!isfinite(cfgMax)) cfgMax = 6.0f;
+    if (cfgBase < 1.0f) cfgBase = 1.0f;
+    if (cfgBase > 6.0f) cfgBase = 6.0f;
+    if (cfgSpeed < 0.0f) cfgSpeed = 0.0f;
+    if (cfgSpeed > 4.0f) cfgSpeed = 4.0f;
+    if (cfgMax < 1.0f) cfgMax = 1.0f;
+    if (cfgMax > 12.0f) cfgMax = 12.0f;
+    cfgLog = cfgLog != 0;
 }
 
 // CDamageManager::ApplyDamage(CAutomobile*, tComponent, float intensity, float dot)
@@ -86,8 +101,15 @@ DECL_HOOKv(ApplyDamageHook, void* self, void* veh, int comp, float intensity, fl
 {
     ReloadCfg();
 
+    if (!veh || !Readable((uintptr_t)veh + OFF_ENTITY_MODEL) ||
+        *(uint16_t*)((uintptr_t)veh + OFF_ENTITY_MODEL) != MODEL_CHEETAH)
+    {
+        ApplyDamageHook(self, veh, comp, intensity, dot);
+        return;
+    }
+
     float kmh = 0.0f;
-    if (veh && Readable((uintptr_t)veh + OFF_VEH_MOVESPEED + 12))
+    if (Readable((uintptr_t)veh + OFF_VEH_MOVESPEED + 12))
     {
         float* mv = (float*)((uintptr_t)veh + OFF_VEH_MOVESPEED);
         kmh = sqrtf(mv[0]*mv[0] + mv[1]*mv[1] + mv[2]*mv[2]) * 180.0f;
@@ -97,11 +119,12 @@ DECL_HOOKv(ApplyDamageHook, void* self, void* veh, int comp, float intensity, fl
     float mult = cfgBase + cfgSpeed * (kmh / 50.0f);
     if (mult > cfgMax) mult = cfgMax;
     if (mult < 1.0f)   mult = 1.0f;
+    if (!isfinite(intensity)) intensity = 0.0f;
 
     if (cfgLog && logCount < MAX_LOG)
     {
         logCount++;
-        Log("ApplyDamage: komponen=%d intensitas=%.2f dot=%.2f kecepatan=%.0f km/h pengali=%.2f -> %.2f",
+        Log("Cheetah ApplyDamage: komponen=%d intensitas=%.2f dot=%.2f kecepatan=%.0f km/h pengali=%.2f -> %.2f",
             comp, intensity, dot, kmh, mult, intensity * mult);
     }
 
