@@ -1,6 +1,6 @@
-// CrashPlus v0.5 - plugin AML untuk GTA SA Android
+// CrashPlus v0.6 - plugin AML untuk GTA SA Android
 // Memperkuat damage kendaraan lewat sistem damage bawaan GTA SA.
-// Catat hasil damage dan impulse collision native tanpa mengubah collision.
+// Catat impulse native khusus pasangan kendaraan tanpa mengubah collision.
 // Pengaturan bisa diubah tanpa build ulang lewat file crashplus_cfg.txt:
 //   damage=4.0 log=1
 // STATUS: BELUM DIUJI.
@@ -15,12 +15,16 @@
 #include <stdint.h>
 #include <time.h>
 
-MYMODCFG(net.user.crashplus, CrashPlus, 0.5, Kamu)
+MYMODCFG(net.user.crashplus, CrashPlus, 0.6, Kamu)
 
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_log.txt"
 #define CFG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_cfg.txt"
 #define MAX_LOG            250
 #define MAX_COLLISION_LOG  60
+// CEntity::m_info is at 0x36; its low three bits store nType.
+#define ENTITY_INFO_OFFSET 0x36
+#define ENTITY_TYPE_MASK   0x07
+#define ENTITY_TYPE_VEHICLE 2
 
 static void* hGTASA = nullptr;
 
@@ -50,6 +54,15 @@ static bool Field(const char* line, const char* key, char* out, size_t n)
     while (*p && *p != ' ' && *p != '\n' && *p != '\r' && i < n - 1) out[i++] = *p++;
     out[i] = 0;
     return i > 0;
+}
+
+static bool IsVehicleEntity(const void* entity)
+{
+    if (!entity) return false;
+
+    uint8_t entityInfo = 0;
+    memcpy(&entityInfo, (const void*)((uintptr_t)entity + ENTITY_INFO_OFFSET), sizeof(entityInfo));
+    return (entityInfo & ENTITY_TYPE_MASK) == ENTITY_TYPE_VEHICLE;
 }
 
 static void ReloadCfg()
@@ -100,11 +113,12 @@ DECL_HOOKb(ApplyCollisionPairHook, void* self, void* other, void* colPoint, floa
     float inputB = *impulseB;
     bool applied = ApplyCollisionPairHook(self, other, colPoint, impulseA, impulseB);
 
-    if (cfgLog && collisionLogCount < MAX_COLLISION_LOG)
+    if (cfgLog && collisionLogCount < MAX_COLLISION_LOG &&
+        IsVehicleEntity(self) && IsVehicleEntity(other))
     {
         collisionLogCount++;
-        Log("ApplyCollisionPair: self=%p other=%p input=(%.3f,%.3f) output=(%.3f,%.3f) result=%s",
-            self, other, inputA, inputB, *impulseA, *impulseB, applied ? "applied" : "ignored");
+        Log("VehicleCollisionPair: input=(%.3f,%.3f) output=(%.3f,%.3f) result=%s",
+            inputA, inputB, *impulseA, *impulseB, applied ? "applied" : "ignored");
     }
 
     return applied;
@@ -131,6 +145,6 @@ extern "C" void OnModLoad()
         Log("CPhysical::ApplyCollision(CPhysical*, CColPoint&, float&, float&) tidak ditemukan");
 
     ReloadCfg();
-    Log("CrashPlus v0.5 aktif (damage=%.2f, collision diagnostic=%s)",
+    Log("CrashPlus v0.6 aktif (damage=%.2f, vehicle collision diagnostic=%s)",
         cfgDamage, aCollisionPair ? "on" : "off");
 }
