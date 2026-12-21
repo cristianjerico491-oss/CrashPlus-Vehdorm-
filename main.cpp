@@ -1,9 +1,8 @@
-// CrashPlus v0.1 - plugin AML untuk GTA SA Android
-// Memperkuat damage panel kendaraan: CDamageManager::ApplyDamage(intensity) dikalikan
-// pengali yang naik seiring kecepatan kendaraan.
+// CrashPlus v0.3 - plugin AML untuk GTA SA Android
+// Memperkuat damage kendaraan lewat sistem damage bawaan GTA SA.
+// Intensitas damage positif dikalikan; handling dan simulasi gerak tidak diubah.
 // Pengaturan bisa diubah tanpa build ulang lewat file crashplus_cfg.txt:
-//   base=1.5 speed=1.0 max=6.0 log=1
-//   pengali = base + speed * (kecepatan_kmh / 50), dibatasi max
+//   damage=4.0 log=1
 // STATUS: BELUM DIUJI.
 
 #include <mod/amlmod.h>
@@ -14,22 +13,17 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdint.h>
-#include <math.h>
 #include <time.h>
-#include <sys/mman.h>
 
-MYMODCFG(net.user.crashplus, CrashPlus, 0.1, Kamu)
+MYMODCFG(net.user.crashplus, CrashPlus, 0.3, Kamu)
 
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_log.txt"
 #define CFG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_cfg.txt"
-#define OFF_VEH_MOVESPEED  0x44   // CPhysical::m_vecMoveSpeed - VERIFIKASI
 #define MAX_LOG            250
 
 static void* hGTASA = nullptr;
 
-static float cfgBase  = 1.5f;
-static float cfgSpeed = 1.0f;
-static float cfgMax   = 6.0f;
+static float cfgDamage = 4.0f;
 static int   cfgLog   = 1;
 static int   logCount = 0;
 static time_t lastCfgRead = 0;
@@ -43,12 +37,6 @@ static void Log(const char* fmt, ...)
     va_end(ap);
     fputc('\n', f);
     fclose(f);
-}
-
-static bool Readable(uintptr_t p)
-{
-    unsigned char v;
-    return mincore((void*)(p & ~(uintptr_t)4095), 4096, &v) == 0;
 }
 
 static bool Field(const char* line, const char* key, char* out, size_t n)
@@ -75,37 +63,30 @@ static void ReloadCfg()
     fclose(f);
 
     char b[24] = {0};
-    if (Field(line, "base=",  b, sizeof(b))) cfgBase  = (float)atof(b);
-    if (Field(line, "speed=", b, sizeof(b))) cfgSpeed = (float)atof(b);
-    if (Field(line, "max=",   b, sizeof(b))) cfgMax   = (float)atof(b);
+    if (Field(line, "damage=", b, sizeof(b)))
+    {
+        float damage = (float)atof(b);
+        if (damage >= 1.0f && damage <= 12.0f) cfgDamage = damage;
+    }
     if (Field(line, "log=",   b, sizeof(b))) cfgLog   = atoi(b);
 }
 
-// CDamageManager::ApplyDamage(CAutomobile*, tComponent, float intensity, float dot)
-DECL_HOOKv(ApplyDamageHook, void* self, void* veh, int comp, float intensity, float dot)
+// CDamageManager::ApplyDamage(CAutomobile*, tComponent, float impact, float damageMultiplier)
+DECL_HOOKb(ApplyDamageHook, void* self, void* veh, int comp, float impact, float damageMultiplier)
 {
     ReloadCfg();
 
-    float kmh = 0.0f;
-    if (veh && Readable((uintptr_t)veh + OFF_VEH_MOVESPEED + 12))
-    {
-        float* mv = (float*)((uintptr_t)veh + OFF_VEH_MOVESPEED);
-        kmh = sqrtf(mv[0]*mv[0] + mv[1]*mv[1] + mv[2]*mv[2]) * 180.0f;
-        if (!(kmh >= 0.0f && kmh < 1000.0f)) kmh = 0.0f;
-    }
-
-    float mult = cfgBase + cfgSpeed * (kmh / 50.0f);
-    if (mult > cfgMax) mult = cfgMax;
-    if (mult < 1.0f)   mult = 1.0f;
+    float scaledImpact = impact;
+    if (impact > 0.0f) scaledImpact *= cfgDamage;
 
     if (cfgLog && logCount < MAX_LOG)
     {
         logCount++;
-        Log("ApplyDamage: komponen=%d intensitas=%.2f dot=%.2f kecepatan=%.0f km/h pengali=%.2f -> %.2f",
-            comp, intensity, dot, kmh, mult, intensity * mult);
+        Log("ApplyDamage: komponen=%d impact=%.2f damageMultiplier=%.2f pengali=%.2f -> %.2f",
+            comp, impact, damageMultiplier, cfgDamage, scaledImpact);
     }
 
-    ApplyDamageHook(self, veh, comp, intensity * mult, dot);
+    return ApplyDamageHook(self, veh, comp, scaledImpact, damageMultiplier);
 }
 
 extern "C" void OnModLoad()
@@ -121,5 +102,5 @@ extern "C" void OnModLoad()
 
     HOOK(ApplyDamageHook, aApply);
     ReloadCfg();
-    Log("CrashPlus v0.1 aktif (base=%.2f speed=%.2f max=%.2f)", cfgBase, cfgSpeed, cfgMax);
+    Log("CrashPlus v0.3 aktif (damage=%.2f)", cfgDamage);
 }
