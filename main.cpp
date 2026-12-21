@@ -1,6 +1,6 @@
-// CrashPlus v0.3 - plugin AML untuk GTA SA Android
+// CrashPlus v0.4 - plugin AML untuk GTA SA Android
 // Memperkuat damage kendaraan lewat sistem damage bawaan GTA SA.
-// Intensitas damage positif dikalikan; handling dan simulasi gerak tidak diubah.
+// Intensitas damage positif dikalikan; catat hasil native untuk diagnosis.
 // Pengaturan bisa diubah tanpa build ulang lewat file crashplus_cfg.txt:
 //   damage=4.0 log=1
 // STATUS: BELUM DIUJI.
@@ -15,7 +15,7 @@
 #include <stdint.h>
 #include <time.h>
 
-MYMODCFG(net.user.crashplus, CrashPlus, 0.3, Kamu)
+MYMODCFG(net.user.crashplus, CrashPlus, 0.4, Kamu)
 
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_log.txt"
 #define CFG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/crashplus_cfg.txt"
@@ -79,14 +79,16 @@ DECL_HOOKb(ApplyDamageHook, void* self, void* veh, int comp, float impact, float
     float scaledImpact = impact;
     if (impact > 0.0f) scaledImpact *= cfgDamage;
 
+    bool applied = ApplyDamageHook(self, veh, comp, scaledImpact, damageMultiplier);
+
     if (cfgLog && logCount < MAX_LOG)
     {
         logCount++;
-        Log("ApplyDamage: komponen=%d impact=%.2f damageMultiplier=%.2f pengali=%.2f -> %.2f",
-            comp, impact, damageMultiplier, cfgDamage, scaledImpact);
+        Log("ApplyDamage: komponen=%d impact=%.2f damageMultiplier=%.2f pengali=%.2f -> %.2f result=%s",
+            comp, impact, damageMultiplier, cfgDamage, scaledImpact, applied ? "applied" : "rejected");
     }
 
-    return ApplyDamageHook(self, veh, comp, scaledImpact, damageMultiplier);
+    return applied;
 }
 
 extern "C" void OnModLoad()
@@ -102,5 +104,5 @@ extern "C" void OnModLoad()
 
     HOOK(ApplyDamageHook, aApply);
     ReloadCfg();
-    Log("CrashPlus v0.3 aktif (damage=%.2f)", cfgDamage);
+    Log("CrashPlus v0.4 aktif (damage=%.2f)", cfgDamage);
 }
